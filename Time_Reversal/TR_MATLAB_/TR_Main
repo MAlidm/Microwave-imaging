@@ -1,0 +1,166 @@
+%% Time Reversal Microwave Imaging
+% Main implementation
+% Author: Mohammad Ali Damavandi
+% Repository: Microwave-imaging
+
+clear;
+clc;
+close all;
+
+%% 1. Load input data
+
+% Required variables in TR_Input.mat:
+% freq_Hz       : Frequency vector [Nf x 1]
+% S_target      : Scattering matrix with target [Nrx x Ntx x Nf]
+% S_background  : Background scattering matrix [Nrx x Ntx x Nf]
+% G_bg          : Background propagation matrix [Npix x Nrx x Nf]
+% x_grid        : Horizontal image coordinates [m]
+% y_grid        : Vertical image coordinates [m]
+
+dataFile = 'TR_Input.mat';
+
+if ~isfile(dataFile)
+    error('Input file TR_Input.mat was not found.');
+end
+
+load(dataFile);
+
+%% 2. Check input data
+
+freq_Hz = freq_Hz(:);
+Nf = numel(freq_Hz);
+
+assert(Nf >= 3, 'At least three frequency samples are required.');
+
+[Nrx, Ntx, Nf_S] = size(S_target);
+
+assert(Nf_S == Nf, 'Frequency dimensions do not match.');
+assert(isequal(size(S_target), size(S_background)), ...
+    'Target and background matrices must have identical dimensions.');
+
+assert(size(G_bg,1) == numel(x_grid)*numel(y_grid), ...
+    'Number of pixels does not match the image grid.');
+
+assert(size(G_bg,2) == Nrx && size(G_bg,3) == Nf, ...
+    'Background propagation matrix has incorrect dimensions.');
+
+% Check uniform frequency sampling
+df = diff(freq_Hz);
+
+if any(df <= 0) || max(abs(df-mean(df))) > 1e-6*mean(df)
+    error('Frequency samples must be uniformly spaced and increasing.');
+end
+
+df = mean(df);
+
+fprintf('Number of transmitters: %d\n', Ntx);
+fprintf('Number of receivers: %d\n', Nrx);
+fprintf('Frequency range: %.2f - %.2f MHz\n', ...
+    freq_Hz(1)/1e6, freq_Hz(end)/1e6);
+
+%% 3. Calculate differential scattering matrix
+
+DeltaS = S_target - S_background;
+
+%% 4. Frequency-domain Time Reversal
+
+% Time reversal of recorded signals:
+% S_TR(f) = conj(DeltaS(f))
+%
+% G_bg represents forward propagation from each receiving
+% antenna to every image pixel in the background medium.
+
+Npix = size(G_bg,1);
+
+E_TR = complex(zeros(Npix,Ntx,Nf));
+
+for k = 1:Nf
+
+    % Frequency-domain time-reversed excitation
+    S_TR = conj(DeltaS(:,:,k));
+
+    % Back-propagation through the background medium
+    E_TR(:,:,k) = G_bg(:,:,k) * S_TR;
+
+end
+
+%% 5. Frequency windowing
+
+% Hann window to reduce temporal sidelobes
+
+window = 0.5 - 0.5*cos( ...
+    2*pi*(0:Nf-1)'/(Nf-1));
+
+for k = 1:Nf
+    E_TR(:,:,k) = E_TR(:,:,k) * window(k);
+end
+
+%% 6. Transform to time domain
+
+% Complex-envelope reconstruction using the sampled
+% positive-frequency band.
+
+E_time = ifft(E_TR,[],3);
+
+time = (0:Nf-1)/(Nf*df);
+
+%% 7. Calculate TR imaging intensity
+
+% Maximum temporal envelope intensity at each pixel
+% for each transmitter.
+
+Intensity = zeros(Npix,Ntx);
+
+for tx = 1:Ntx
+
+    Intensity(:,tx) = max( ...
+        abs(E_time(:,tx,:)).^2, [], 3);
+
+end
+
+% Coherent phase is not retained in this intensity sum.
+% The final image represents a noncoherent TR intensity map.
+
+TR_Image = sum(Intensity,2);
+
+%% 8. Normalize reconstructed image
+
+TR_Image = TR_Image / (max(TR_Image(:)) + eps);
+
+TR_Image_dB = 10*log10(TR_Image + eps);
+
+TR_Image_2D = reshape( ...
+    TR_Image_dB, numel(y_grid), numel(x_grid));
+
+%% 9. Display reconstructed image
+
+figure;
+
+imagesc(x_grid*100, y_grid*100, TR_Image_2D);
+
+axis image;
+set(gca,'YDir','normal');
+
+colormap(jet);
+colorbar;
+
+clim([-30 0]);
+
+xlabel('x (cm)');
+ylabel('y (cm)');
+
+title('Time Reversal Microwave Imaging');
+
+%% 10. Save results
+
+if ~exist('Results','dir')
+    mkdir('Results');
+end
+
+save(fullfile('Results','TR_Result.mat'), ...
+    'TR_Image_2D','TR_Image','time','freq_Hz', ...
+    'TR_Image_dB','x_grid','y_grid');
+
+fprintf('\nTR imaging completed.\n');
+fprintf('Results saved in Results/TR_Result.mat\n');
+
