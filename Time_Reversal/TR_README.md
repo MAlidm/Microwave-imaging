@@ -45,11 +45,11 @@ Expected input data include:
 ```text
 Time_Reversal/
 │
-├── README.md
-├── MATLAB/
-├── Python/
-├── Data/
-└── Results/
+├── TR_README.md
+├── TR_MATLAB/
+├── TR_Python/
+├── TR_Data/
+└── TR_Results/
 ```
 
 ## 6. Applications
